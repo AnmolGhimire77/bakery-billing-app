@@ -31,3 +31,4 @@ A React + Vite frontend billing app for bakery salesmen.
 - VAT is optional and set to 13% in the app. Confirm your business's actual tax treatment before using it on official invoices.
 - To print or save as PDF, click **Save & print bill** and choose a printer or **Save as PDF** in the browser dialog.
 - Product names and default rates are demo values. Update the `PRODUCTS` array in `src/App.jsx` with your bakery's actual products and rates.
+"# Billsand-AcountingApp" 
