@@ -32,3 +32,4 @@ A React + Vite frontend billing app for bakery salesmen.
 - To print or save as PDF, click **Save & print bill** and choose a printer or **Save as PDF** in the browser dialog.
 - Product names and default rates are demo values. Update the `PRODUCTS` array in `src/App.jsx` with your bakery's actual products and rates.
 "# Billsand-AcountingApp" 
+"# BakeryBillsandAcountingApp" 
