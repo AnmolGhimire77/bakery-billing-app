@@ -2,9 +2,13 @@ node_modules/
 dist/
 .env
 .env.local
+<<<<<<< HEAD
 .DS_Store
 .env
 .env.local
 .env.*.local
 .vercel
 .env*
+=======
+.DS_Store
+>>>>>>> 071ad0651e67e0827a47d223f39326d660e99168
