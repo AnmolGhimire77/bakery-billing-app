@@ -11,18 +11,16 @@ import {
   Search,
   Package,
   TrendingUp,
-  ArrowLeft,
-  User,
-  Phone
+  ArrowLeft
 } from "lucide-react";
 
 const PRODUCTS = [
-  { id: 1, name: "cookies", unit: "packet", price: 100 },
-  { id: 2, name: "toast", unit: "packet", price: 80 },
-  { id: 3, name: "bread", unit: "pcs", price: 60 },
-  { id: 4, name: "bun", unit: "pcs", price: 15 },
-  { id: 5, name: "donut", unit: "pcs", price: 35 },
-  { id: 6, name: "chocolate", unit: "pcs", price: 40 }
+  { id: 1, name: "Cookies", unit: "packet", price: 100 },
+  { id: 2, name: "Toast", unit: "packet", price: 80 },
+  { id: 3, name: "Bread", unit: "pcs", price: 60 },
+  { id: 4, name: "Bun", unit: "pcs", price: 15 },
+  { id: 5, name: "Doughnut", unit: "pcs", price: 35 },
+  { id: 6, name: "Chocolate", unit: "pcs", price: 40 }
 ];
 
 const money = n =>
@@ -32,23 +30,28 @@ const money = n =>
   });
 
 const today = () => {
-  const date = new Date();
-  const offset = date.getTimezoneOffset();
-
-  return new Date(date.getTime() - offset * 60000)
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000)
     .toISOString()
     .slice(0, 10);
 };
 
 const getBillName = bill =>
   bill.personName ||
-  (bill.personType === "Salesman" ? bill.salesman : bill.customer) ||
   bill.customer ||
   bill.salesman ||
   "Walk-in Customer";
 
 const getBillNameType = bill =>
   bill.personType || (bill.customer ? "Customer" : "Salesman");
+
+const readBills = () => {
+  try {
+    return JSON.parse(localStorage.getItem("bakeryBills") || "[]");
+  } catch {
+    return [];
+  }
+};
 
 export default function App() {
   const [activePage, setActivePage] = useState("home");
@@ -58,39 +61,127 @@ export default function App() {
   const [personType, setPersonType] = useState("Customer");
   const [personName, setPersonName] = useState("");
   const [phone, setPhone] = useState("");
-
   const [billDate, setBillDate] = useState(today());
+
   const [discount, setDiscount] = useState(0);
   const [vatEnabled, setVatEnabled] = useState(false);
   const [paid, setPaid] = useState("");
 
-  const [productId, setProductId] = useState(PRODUCTS[0].id);
+  const [paymentMethod, setPaymentMethod] = useState("Cash");
+
+  const [productId, setProductId] = useState(1);
   const [qty, setQty] = useState(1);
-  const [rate, setRate] = useState(PRODUCTS[0].price);
+  const [rate, setRate] = useState(100);
 
   const [invoiceNo, setInvoiceNo] = useState(
     () => Number(localStorage.getItem("bakeryInvoice") || 1001)
   );
 
-  const [history, setHistory] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("bakeryBills") || "[]");
-    } catch {
-      return [];
-    }
-  });
-
+  const [history, setHistory] = useState(readBills);
   const [tab, setTab] = useState("new");
   const [search, setSearch] = useState("");
+
   const [printBill, setPrintBill] = useState(null);
 
+  const [paymentMessage, setPaymentMessage] = useState("");
+  const [paymentLoading, setPaymentLoading] = useState(false);
+
+  // Update rate when product changes
   useEffect(() => {
-    const product = PRODUCTS.find(p => p.id === Number(productId));
+    const product = PRODUCTS.find(
+      p => p.id === Number(productId)
+    );
+
     if (product) setRate(product.price);
   }, [productId]);
 
+  // Handle eSewa return
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+
+    const payment = params.get("payment");
+    const txn = params.get("txn");
+    const ref = params.get("ref");
+    const amount = Number(params.get("amount"));
+
+    if (!payment) return;
+
+    const bills = readBills();
+
+    const index = bills.findIndex(
+      bill => bill.payment?.transactionUuid === txn
+    );
+
+    if (payment === "success" && index !== -1) {
+      const bill = bills[index];
+      const expected = Number(bill.payment?.esewaAmount || 0);
+
+      if (
+        Number.isFinite(amount) &&
+        Math.abs(amount - expected) < 0.01 &&
+        bill.payment?.status !== "PAID"
+      ) {
+        bills[index] = {
+          ...bill,
+          paid: Number(bill.paid || 0) + expected,
+          due: Math.max(
+            0,
+            Number(bill.total || 0) -
+            Number(bill.paid || 0) -
+            expected
+          ),
+          payment: {
+            ...bill.payment,
+            method: "eSewa",
+            status: "PAID",
+            reference: ref || "",
+            paidAt: new Date().toISOString()
+          }
+        };
+
+        localStorage.setItem("bakeryBills", JSON.stringify(bills));
+        setHistory(bills);
+
+        setPaymentMessage(
+          `eSewa payment recorded for invoice #${bill.invoiceNo}.`
+        );
+      } else if (bill.payment?.status === "PAID") {
+        setPaymentMessage("This payment has already been recorded.");
+      } else {
+        setPaymentMessage(
+          "Payment amount did not match the pending invoice."
+        );
+      }
+    } else {
+      if (index !== -1) {
+        bills[index] = {
+          ...bills[index],
+          payment: {
+            ...bills[index].payment,
+            status: "FAILED"
+          }
+        };
+
+        localStorage.setItem("bakeryBills", JSON.stringify(bills));
+        setHistory(bills);
+      }
+
+      setPaymentMessage("eSewa payment was not completed.");
+    }
+
+    window.history.replaceState(
+      {},
+      document.title,
+      window.location.pathname
+    );
+  }, []);
+
+  // Bill calculations
   const subtotal = useMemo(
-    () => items.reduce((sum, item) => sum + item.qty * item.rate, 0),
+    () => items.reduce(
+      (sum, item) => sum + item.qty * item.rate,
+      0
+    ),
     [items]
   );
 
@@ -106,9 +197,18 @@ export default function App() {
   const paidValue = Math.max(0, Number(paid) || 0);
   const due = Math.max(0, total - paidValue);
 
+  // Save bills
+  function persistBills(updated) {
+    setHistory(updated);
+    localStorage.setItem("bakeryBills", JSON.stringify(updated));
+  }
+
   // Add product
   function addItem() {
-    const product = PRODUCTS.find(p => p.id === Number(productId));
+    const product = PRODUCTS.find(
+      p => p.id === Number(productId)
+    );
+
     const q = Number(qty);
     const r = Number(rate);
 
@@ -148,27 +248,19 @@ export default function App() {
     setPersonType("Customer");
     setPersonName("");
     setPhone("");
-    setDiscount(0);
-    setPaid("");
-    setVatEnabled(false);
     setBillDate(today());
-    setProductId(PRODUCTS[0].id);
+    setDiscount(0);
+    setVatEnabled(false);
+    setPaid("");
+    setPaymentMethod("Cash");
+    setProductId(1);
     setQty(1);
+    setRate(100);
   }
 
-  // Save bill
-  function saveBill() {
-    if (!items.length) {
-      alert("Add at least one product before saving.");
-      return;
-    }
-
-    if (paidValue > total) {
-      alert("Received amount cannot exceed the bill total.");
-      return;
-    }
-
-    const bill = {
+  // Create bill
+  function makeBill() {
+    return {
       invoiceNo,
       personType,
       personName: personName.trim(),
@@ -181,22 +273,169 @@ export default function App() {
       vatEnabled,
       total,
       paid: paidValue,
-      due
+      due: Math.max(0, total - paidValue),
+      payment: {
+        method: paymentMethod,
+        status: paymentMethod === "Cash" ? "PAID" : "PENDING"
+      }
+    };
+  }
+
+  // Save cash bill
+  function saveCashBill() {
+    if (!items.length) {
+      alert("Add at least one product before saving.");
+      return;
+    }
+
+    if (paidValue > total) {
+      alert("Received amount cannot exceed the bill total.");
+      return;
+    }
+
+    const bill = makeBill();
+
+    bill.payment = {
+      method: "Cash",
+      status: due > 0 ? "PARTIAL" : "PAID"
     };
 
-    const updated = [bill, ...history];
+    persistBills([bill, ...history]);
 
-    setHistory(updated);
-    localStorage.setItem("bakeryBills", JSON.stringify(updated));
-
-    const nextInvoice = invoiceNo + 1;
-    setInvoiceNo(nextInvoice);
-    localStorage.setItem("bakeryInvoice", String(nextInvoice));
+    setInvoiceNo(n => {
+      localStorage.setItem("bakeryInvoice", String(n + 1));
+      return n + 1;
+    });
 
     setPrintBill(bill);
   }
 
-  // Reprint previous bill
+  // eSewa payment with improved API response handling
+  async function payWithEsewa() {
+    if (!items.length) {
+      alert("Add at least one product before payment.");
+      return;
+    }
+
+    if (paidValue > total) {
+      alert("Cash received cannot exceed the bill total.");
+      return;
+    }
+
+    const esewaAmount = Number((total - paidValue).toFixed(2));
+
+    if (esewaAmount <= 0) {
+      alert("There is no remaining amount to pay through eSewa.");
+      return;
+    }
+
+    try {
+      setPaymentLoading(true);
+      setPaymentMessage("");
+
+      const response = await fetch("/api/esewa/initiate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        body: JSON.stringify({
+          amount: esewaAmount
+        })
+      });
+
+      // Read response as text first.
+      // This prevents a crash when the API returns empty content.
+      const responseText = await response.text();
+
+      let result = {};
+
+      if (responseText.trim()) {
+        try {
+          result = JSON.parse(responseText);
+        } catch {
+          throw new Error(
+            `Invalid API response (HTTP ${response.status}). ` +
+            "Check your Vercel API function."
+          );
+        }
+      } else {
+        throw new Error(
+          `Empty API response (HTTP ${response.status}). ` +
+          "The eSewa initiate API did not return JSON."
+        );
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          result.error ||
+          result.message ||
+          `Payment API error: HTTP ${response.status}`
+        );
+      }
+
+      if (
+        !result.paymentUrl ||
+        !result.fields ||
+        !result.transactionUuid
+      ) {
+        throw new Error(
+          "The API response is missing paymentUrl, fields or transactionUuid."
+        );
+      }
+
+      const bill = makeBill();
+
+      bill.payment = {
+        method: "eSewa",
+        status: "PENDING",
+        cashPaid: paidValue,
+        esewaAmount,
+        transactionUuid: result.transactionUuid,
+        reference: ""
+      };
+
+      // Save pending invoice before redirecting
+      const updated = [bill, ...history];
+      persistBills(updated);
+
+      localStorage.setItem(
+        "bakeryInvoice",
+        String(invoiceNo + 1)
+      );
+
+      setInvoiceNo(invoiceNo + 1);
+
+      // Submit eSewa form
+      const form = document.createElement("form");
+      form.method = "POST";
+      form.action = result.paymentUrl;
+
+      Object.entries(result.fields).forEach(([key, value]) => {
+        const input = document.createElement("input");
+
+        input.type = "hidden";
+        input.name = key;
+        input.value = String(value);
+
+        form.appendChild(input);
+      });
+
+      document.body.appendChild(form);
+      form.submit();
+
+    } catch (error) {
+      console.error("eSewa payment error:", error);
+
+      setPaymentMessage(
+        error.message || "Payment could not be started."
+      );
+
+      setPaymentLoading(false);
+    }
+  }
+
+  // Reprint bill
   function reprintBill(bill) {
     setPrintBill({
       ...bill,
@@ -206,7 +445,7 @@ export default function App() {
     });
   }
 
-  // Print saved snapshot
+  // Print invoice
   useEffect(() => {
     if (!printBill) return;
 
@@ -225,21 +464,14 @@ export default function App() {
 
   // Delete bill
   function deleteBill(invoiceNumber) {
-    const confirmed = window.confirm(
-      `Are you sure you want to delete invoice #${invoiceNumber}?`
+    if (!window.confirm(`Delete invoice #${invoiceNumber}?`)) return;
+
+    persistBills(
+      history.filter(bill => bill.invoiceNo !== invoiceNumber)
     );
-
-    if (!confirmed) return;
-
-    const updated = history.filter(
-      bill => bill.invoiceNo !== invoiceNumber
-    );
-
-    setHistory(updated);
-    localStorage.setItem("bakeryBills", JSON.stringify(updated));
   }
 
-  // Search history
+  // Search bill history
   const filteredHistory = history.filter(bill =>
     String(bill.invoiceNo).includes(search) ||
     getBillName(bill).toLowerCase().includes(search.toLowerCase())
@@ -259,16 +491,14 @@ export default function App() {
             <p className="eyebrow">WELCOME TO CRUMB PILOT</p>
             <h2>Manage your bakery business smarter.</h2>
             <p>
-              A simple and efficient billing system for
-              everyday bakery sales.
+              A simple and efficient billing system for everyday bakery sales.
             </p>
 
             <button
               className="add-btn"
               onClick={() => setActivePage("billing")}
             >
-              <ReceiptText size={18} />
-              Start Billing
+              <ReceiptText size={18} /> Start Billing
             </button>
           </div>
 
@@ -301,7 +531,7 @@ export default function App() {
           <h3>Everything your bakery needs</h3>
           <p>
             Create invoices, record payments, apply discounts,
-            calculate VAT and manage your previous sales.
+            calculate VAT and manage previous sales.
           </p>
 
           <button
@@ -330,15 +560,13 @@ export default function App() {
               className="text-btn"
               onClick={() => setActivePage("home")}
             >
-              <ArrowLeft size={16} />
-              Back to Home
+              <ArrowLeft size={16} /> Back to Home
             </button>
 
             <p className="eyebrow">BAKERY SALES MANAGEMENT</p>
             <h2>Make every sale count.</h2>
             <p>
-              Create bills, track payments
-              and print receipts in seconds.
+              Create bills, track payments and print receipts in seconds.
             </p>
           </div>
 
@@ -347,21 +575,25 @@ export default function App() {
           </div>
         </section>
 
+        {paymentMessage && (
+          <div className="payment-notice">
+            {paymentMessage}
+          </div>
+        )}
+
         <nav className="tabs">
           <button
             className={tab === "new" ? "active" : ""}
             onClick={() => setTab("new")}
           >
-            <ShoppingBasket size={17} />
-            New Bill
+            <ShoppingBasket size={17} /> New Bill
           </button>
 
           <button
             className={tab === "history" ? "active" : ""}
             onClick={() => setTab("history")}
           >
-            <History size={17} />
-            Bill History
+            <History size={17} /> Bill History
             <span className="count">{history.length}</span>
           </button>
         </nav>
@@ -387,20 +619,19 @@ export default function App() {
                     value={personType}
                     onChange={e => setPersonType(e.target.value)}
                   >
-                    <option value="Customer">Customer</option>
-                    <option value="Salesman">Salesman</option>
+                    <option>Customer</option>
+                    <option>Salesman</option>
                   </select>
                 </label>
 
                 <label>
-                  <span>{personType} name</span>
+                  {personType} name
                   <input
                     type="text"
                     value={personName}
                     onChange={e => setPersonName(e.target.value)}
                     placeholder={`Enter ${personType.toLowerCase()} name`}
                     autoComplete="off"
-                    spellCheck="false"
                   />
                 </label>
 
@@ -408,12 +639,11 @@ export default function App() {
                   Phone number
                   <input
                     type="tel"
-                    inputMode="numeric"
                     value={phone}
                     onChange={e => setPhone(e.target.value)}
                     placeholder="Enter phone number"
-                    autoComplete="off"
                     maxLength={15}
+                    autoComplete="off"
                   />
                 </label>
 
@@ -452,7 +682,6 @@ export default function App() {
                   <input
                     type="number"
                     min="1"
-                    step="1"
                     value={qty}
                     onChange={e => setQty(e.target.value)}
                   />
@@ -469,8 +698,7 @@ export default function App() {
                 </label>
 
                 <button className="add-btn" onClick={addItem}>
-                  <Plus size={18} />
-                  Add item
+                  <Plus size={18} /> Add item
                 </button>
               </div>
 
@@ -501,19 +729,14 @@ export default function App() {
                               min="1"
                               value={item.qty}
                               onChange={e => {
-                                const value = Number(e.target.value);
+                                const value = Math.max(
+                                  1,
+                                  Math.floor(Number(e.target.value) || 1)
+                                );
 
                                 setItems(old =>
                                   old.map((x, j) =>
-                                    j === i
-                                      ? {
-                                          ...x,
-                                          qty: Math.max(
-                                            1,
-                                            Math.floor(value || 1)
-                                          )
-                                        }
-                                      : x
+                                    j === i ? { ...x, qty: value } : x
                                   )
                                 );
                               }}
@@ -521,7 +744,6 @@ export default function App() {
                           </td>
 
                           <td>{money(item.rate)}</td>
-
                           <td className="amount">
                             {money(item.qty * item.rate)}
                           </td>
@@ -553,19 +775,15 @@ export default function App() {
 
               <div className="bottom-actions">
                 <button className="text-btn" onClick={reset}>
-                  <RotateCcw size={16} />
-                  Clear bill
+                  <RotateCcw size={16} /> Clear bill
                 </button>
-
                 <span>Prices can be adjusted for each sale.</span>
               </div>
             </section>
 
             <aside className="summary-panel">
               <h3>Bill summary</h3>
-              <p className="muted">
-                Review amount before printing
-              </p>
+              <p className="muted">Review amount before payment</p>
 
               <div className="summary-line">
                 <span>Subtotal</span>
@@ -604,7 +822,7 @@ export default function App() {
               </div>
 
               <label className="paid-field">
-                Amount received (Rs.)
+                Cash received (Rs.)
                 <input
                   type="number"
                   min="0"
@@ -616,26 +834,48 @@ export default function App() {
 
               <div className="payment-box">
                 <div>
-                  <span>Paid</span>
+                  <span>Cash received</span>
                   <strong>{money(paidValue)}</strong>
                 </div>
 
                 <div>
-                  <span>Balance due</span>
+                  <span>Remaining due</span>
                   <strong className={due > 0 ? "due" : "settled"}>
                     {money(due)}
                   </strong>
                 </div>
               </div>
 
-              <button
-                className="print-btn"
-                disabled={!items.length}
-                onClick={saveBill}
-              >
-                <Printer size={18} />
-                Save & print bill
-              </button>
+              <label className="payment-method-label">
+                Payment method
+                <select
+                  value={paymentMethod}
+                  onChange={e => setPaymentMethod(e.target.value)}
+                >
+                  <option value="Cash">Cash</option>
+                  <option value="eSewa">eSewa</option>
+                </select>
+              </label>
+
+              {paymentMethod === "Cash" ? (
+                <button
+                  className="print-btn"
+                  disabled={!items.length}
+                  onClick={saveCashBill}
+                >
+                  <Printer size={18} /> Save & print bill
+                </button>
+              ) : (
+                <button
+                  className="esewa-pay-button"
+                  disabled={!items.length || paymentLoading || due <= 0}
+                  onClick={payWithEsewa}
+                >
+                  {paymentLoading
+                    ? "Connecting to eSewa..."
+                    : `Pay ${money(due)} with eSewa`}
+                </button>
+              )}
 
               <p className="tiny-note">
                 Bills are saved in this browser on this device.
@@ -670,7 +910,9 @@ export default function App() {
                       <th>Name</th>
                       <th>Type</th>
                       <th>Total</th>
+                      <th>Paid</th>
                       <th>Due</th>
+                      <th>Payment</th>
                       <th>Actions</th>
                     </tr>
                   </thead>
@@ -681,34 +923,34 @@ export default function App() {
                         <td className="product-name">
                           #{bill.invoiceNo}
                         </td>
-
                         <td>{bill.billDate}</td>
                         <td>{getBillName(bill)}</td>
                         <td>{getBillNameType(bill)}</td>
-
-                        <td className="amount">
-                          {money(bill.total)}
-                        </td>
-
+                        <td className="amount">{money(bill.total)}</td>
+                        <td>{money(bill.paid)}</td>
                         <td className={bill.due > 0 ? "due" : "settled"}>
                           {money(bill.due)}
                         </td>
-
+                        <td>
+                          {bill.payment?.method || "Cash"}
+                          <br />
+                          <small>
+                            {bill.payment?.status || "PAID"}
+                          </small>
+                        </td>
                         <td className="history-actions">
                           <button
                             className="small-btn"
                             onClick={() => reprintBill(bill)}
                           >
-                            <Printer size={14} />
-                            Reprint
+                            <Printer size={14} /> Reprint
                           </button>
 
                           <button
                             className="delete-btn"
                             onClick={() => deleteBill(bill.invoiceNo)}
                           >
-                            <Trash2 size={14} />
-                            Delete
+                            <Trash2 size={14} /> Delete
                           </button>
                         </td>
                       </tr>
@@ -739,37 +981,16 @@ export default function App() {
     if (!printBill) return null;
 
     const bill = printBill;
-    const displayName = getBillName(bill);
-    const displayType = getBillNameType(bill);
 
     return (
       <div className="print-only" id="print-bill">
         <div
           className="print-title"
-          style={{
-            width: "100%",
-            textAlign: "center",
-            margin: "0 auto 25px",
-            display: "block"
-          }}
+          style={{ textAlign: "center", marginBottom: 25 }}
         >
-          <h1 style={{ textAlign: "center", margin: "0 0 8px" }}>
-            Anmol Paurroti Udhyog
-          </h1>
-          <p
-            className="business-address"
-            style={{
-              textAlign: "center",
-              display: "block",
-              width: "100%",
-              margin: "5px 0 12px"
-            }}
-          >
-            Inaruwa 5, Balaha, Sunsari, Nepal
-          </p>
-          <h2 style={{ textAlign: "center", margin: 0 }}>
-            SALES INVOICE
-          </h2>
+          <h1>Anmol Paurroti Udhyog</h1>
+          <p>Inaruwa 5, Balaha, Sunsari, Nepal</p>
+          <h2>SALES INVOICE</h2>
         </div>
 
         <div className="print-info">
@@ -777,12 +998,10 @@ export default function App() {
             <span>Invoice No.</span>
             <strong>#{bill.invoiceNo}</strong>
           </div>
-
           <div>
             <span>Date</span>
             <strong>{bill.billDate}</strong>
           </div>
-
           <div>
             <span>Phone</span>
             <strong>{bill.phone || "—"}</strong>
@@ -790,7 +1009,7 @@ export default function App() {
         </div>
 
         <div className="print-salesman">
-          {displayType}: <strong>{displayName}</strong>
+          {getBillNameType(bill)}: <strong>{getBillName(bill)}</strong>
         </div>
 
         <table className="print-table">
@@ -843,6 +1062,18 @@ export default function App() {
             <strong>{money(bill.paid)}</strong>
           </p>
 
+          <p>
+            <span>Payment method:</span>
+            <strong>{bill.payment?.method || "Cash"}</strong>
+          </p>
+
+          {bill.payment?.reference && (
+            <p>
+              <span>eSewa reference:</span>
+              <strong>{bill.payment.reference}</strong>
+            </p>
+          )}
+
           <h3 className="print-due">
             <span>Due:</span>
             <strong>{money(bill.due)}</strong>
@@ -873,12 +1104,11 @@ export default function App() {
     );
   }
 
+  // Direct function calls prevent nested component remounts
   return (
     <div className="app">
       {activePage === "home" && HomePage()}
-
       {activePage === "billing" && BillingPage()}
-
       {PrintInvoice()}
     </div>
   );
